@@ -4,7 +4,7 @@
  * context double, so they exercise the real execute path without a live harness.
  */
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -461,3 +461,120 @@ test(
     }
   },
 )
+
+test('relative inputs and outputs resolve from the working-directory service, not the session header', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-markitdown-cwd-'))
+  try {
+    const current = join(directory, 'worktree')
+    const original = join(directory, 'original')
+    await mkdir(current, { recursive: true })
+    await mkdir(original, { recursive: true })
+    await writeFile(join(current, 'note.md'), '# current tree', 'utf8')
+    let definition
+    const ensured = []
+    const context = {
+      effect: (fn) => fn(),
+      tools: { register: (registered) => { definition = registered; return () => {} } },
+      get: (name) => name === 'workingDirectory'
+        ? { ensure: async (agent, signal) => { ensured.push({ agent, signal }); return current } }
+        : undefined,
+    }
+    apply(context, Config({ engine: 'builtin', allowUrls: false }))
+    const signal = new AbortController().signal
+    // The header still names the original project, as after a worktree or cwd move.
+    const agent = { session: { header: { cwd: original } } }
+    const inline = await definition.execute({ input: 'note.md' }, { signal, agent })
+    assert.match(inline.markdown, /# current tree/)
+    const written = await definition.execute({ input: 'note.md', output: 'out.md' }, { signal, agent })
+    assert.equal(written.outputPath, join(current, 'out.md'))
+    assert.equal(await readFile(join(current, 'out.md'), 'utf8'), inline.markdown)
+    assert.equal(ensured.length, 2, 'one ensure per tool call; the same directory feeds the conversion and its output')
+    assert.equal(ensured[0].agent, agent)
+    assert.equal(ensured[0].signal, signal)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A filesystem service double that records how an output write crosses the seam.
+ * `existing` selects whether the destination is already present when the call starts.
+ */
+function fsSeamHarness(existing) {
+  let definition
+  const events = []
+  const inputTarget = { targetKey: 'input', displayPath: 'C:/work/in.txt' }
+  const outputTarget = { targetKey: 'output', displayPath: 'C:/work/out.md' }
+  const policy = { mode: 'workspace-write', workspaceRoot: 'C:/work' }
+  const policyRequests = []
+  let outputExists = existing
+  const fs = {
+    async resolve(path, opts) {
+      events.push(['resolve', path, opts])
+      return path === outputTarget.displayPath ? outputTarget : inputTarget
+    },
+    processPath(target) { return target.displayPath },
+    async stat(target) {
+      if (target === inputTarget) return { version: 'version-in', type: 'file', size: 11 }
+      return outputExists ? { version: 'version-old', type: 'file', size: 3 } : undefined
+    },
+    async readBytes() { return Buffer.from('hello world') },
+    async readText(target) { events.push(['readText', target.targetKey]); return 'old' },
+    async writeText(target, markdown, intent, signal, appliedPolicy) {
+      events.push(['writeText', target.targetKey, markdown, intent, appliedPolicy])
+      const operation = outputExists ? 'update' : 'create'
+      outputExists = true
+      return { operation, version: 'version-new', before: existing ? 'old' : null, after: markdown }
+    },
+  }
+  const context = {
+    effect: (fn) => fn(),
+    tools: { register: (registered) => { definition = registered; return () => {} } },
+    get: (name) => {
+      if (name === 'fs') return fs
+      if (name === 'sandboxPolicy') return { resolve: (request) => { policyRequests.push(request); return policy } }
+      return undefined
+    },
+    emit: (...args) => { events.push(['emit', ...args]) },
+    waterfall: async (event, target, actor, next) => {
+      events.push(['waterfall', event, target, actor])
+      if (event !== 'fs/write-intent') return next()
+      return existing ? { kind: 'replaceIfVersion', version: 'version-old' } : { kind: 'createIfAbsent' }
+    },
+  }
+  apply(context, Config({ engine: 'builtin', allowUrls: false, maxChars: 100_000 }))
+  return { definition, events, policy, policyRequests, inputTarget, outputTarget }
+}
+
+test('an overwritten output is observed and gets a replaceIfVersion intent', async () => {
+  const { definition, events, policy, policyRequests, outputTarget } = fsSeamHarness(true)
+  const signal = new AbortController().signal
+  const session = { header: { cwd: 'C:/work' } }
+  const exec = { signal, agent: { session } }
+  const value = await definition.execute({ input: 'C:/work/in.txt', output: 'C:/work/out.md' }, exec)
+  assert.equal(value.outputPath, 'C:/work/out.md')
+  assert.equal(value.markdown, undefined)
+  const outputEvents = events.filter(([kind, first]) => kind === 'readText' || kind === 'writeText' || kind === 'waterfall' || (kind === 'emit' && first === 'fs/observed'))
+  assert.deepEqual(outputEvents.map(([kind, first]) => kind === 'emit' ? 'emit' : kind), ['readText', 'emit', 'waterfall', 'writeText', 'emit'])
+  assert.deepEqual(outputEvents[1], ['emit', 'fs/observed', outputTarget, { kind: 'present', version: 'version-old' }, exec])
+  assert.deepEqual(outputEvents[2], ['waterfall', 'fs/write-intent', outputTarget, exec])
+  assert.equal(outputEvents[3][3].kind, 'replaceIfVersion')
+  assert.equal(outputEvents[3][3].version, 'version-old')
+  assert.equal(outputEvents[3][4], policy)
+  assert.deepEqual(outputEvents[4], ['emit', 'fs/observed', outputTarget, { kind: 'present', version: 'version-new' }, exec])
+  assert.deepEqual(policyRequests, [{ session }])
+})
+
+test('a new output records its absence, takes the create intent, and records the new version', async () => {
+  const { definition, events, outputTarget } = fsSeamHarness(false)
+  const signal = new AbortController().signal
+  const exec = { signal }
+  const value = await definition.execute({ input: 'C:/work/in.txt', output: 'C:/work/out.md' }, exec)
+  assert.equal(value.outputPath, 'C:/work/out.md')
+  const outputEvents = events.filter(([kind, first]) => kind === 'readText' || kind === 'writeText' || kind === 'waterfall' || (kind === 'emit' && first === 'fs/observed'))
+  assert.deepEqual(outputEvents.map(([kind, first]) => kind === 'emit' ? 'emit' : kind), ['emit', 'waterfall', 'writeText', 'emit'])
+  assert.deepEqual(outputEvents[0], ['emit', 'fs/observed', outputTarget, { kind: 'absent' }, exec])
+  assert.equal(outputEvents[1][1], 'fs/write-intent')
+  assert.deepEqual(outputEvents[2][3], { kind: 'createIfAbsent' })
+  assert.deepEqual(outputEvents[3], ['emit', 'fs/observed', outputTarget, { kind: 'present', version: 'version-new' }, exec])
+})

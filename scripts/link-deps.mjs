@@ -39,6 +39,7 @@ const REQUIRED = [
   '@deepseek-ai/dsh-sandbox',
   '@deepseek-ai/dsh-sandbox-policy',
   '@deepseek-ai/dsh-session',
+  '@deepseek-ai/dsh-working-directory',
 ]
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

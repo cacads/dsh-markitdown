@@ -1,10 +1,12 @@
 # dsh-markitdown
 
-[![npm](https://img.shields.io/npm/v/dsh-markitdown)](https://www.npmjs.com/package/dsh-markitdown)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![stars](https://img.shields.io/github/stars/jiekesu967/dsh-markitdown)](https://github.com/jiekesu967/dsh-markitdown)
+[![stars](https://img.shields.io/github/stars/cacads/dsh-markitdown)](https://github.com/cacads/dsh-markitdown)
 
 English | [中文](README.md)
+
+> This is a fork of [jiekesu967/dsh-markitdown](https://github.com/jiekesu967/dsh-markitdown),
+> adapted for DeepSeek Harness `0.3.0-rc.4`. For DSH 0.2.x and earlier, use the upstream repository.
 
 [Microsoft MarkItDown](https://github.com/microsoft/markitdown) as a DeepSeek Harness tool.
 One tool, `markitdown`, turns a document into Markdown the model can actually read.
@@ -62,22 +64,30 @@ says so and names the command that unlocks full fidelity.
 
 ### Requirements
 
-DeepSeek Harness `0.1.5-rc.1` or newer on either release line — **0.1.x and 0.2.x are both
-supported**:
+This fork requires DeepSeek Harness `0.3.0-rc.4` or a later `0.3.x`:
 
 ```jsonc
-"engines": { "dsh": ">=0.1.5-rc.1 <0.3.0-0" }
+"engines": { "dsh": ">=0.3.0-rc.4 <0.4.0-0" }
 ```
 
-Verified against harness `0.1.5-rc.2`, `0.2.0-rc.2`, `0.2.1-rc.5`, and `0.2.2-alpha.2`: the
-build, the type check, and the test suite pass on each, and on `0.2.1-rc.5` the plugin was also
-mounted from a real profile, where the `markitdown` tool registered and converted a file. The 0.2
-line raised the harness's own schemastery dependency to `~3.18.4` (0.2.1: `~3.18.5`) and cordis to
-`~4.0.4` (0.2.1: `~4.0.5`); neither affected this plugin, which only binds `tools.register` and the
-schemastery DSL — its compiled output is identical across these versions.
+The adaptation is based on the DeepSeek Harness Desktop `0.3.0-rc.4` actually running on this
+machine: the bundled `@deepseek-ai/dsh`, `@deepseek-ai/dsh-tools`, `@deepseek-ai/dsh-fs`, and
+related packages are all `0.3.0-rc.4`, with Cordis `4.2.1`, Schemastery `3.20.1`, and bundled Node
+`24.22.3`. Verified on that runtime:
 
-The range deliberately admits prereleases: DSH compares `engines.dsh` with prerelease semantics, so
-each 0.2.x prerelease is covered without pinning it.
+- `npm run build`, `npm run typecheck`, and the test suite all pass (53 tests: 51 pass; 2 tests that
+  need POSIX shebang fixtures are skipped on Windows).
+- Mounted from a real `0.3.0-rc.4` profile, the `markitdown` tool registered and appeared in the
+  tool registry; the built-in engine wrote Markdown through the `fs` seam, overwrote the same
+  output a second time, returned inline Markdown, and rendered through `output.render`.
+- Relative paths resolve through `workingDirectory.ensure()` against the Session's current working
+  directory; `output` writes cooperate with the 0.3 filesystem observation policy through
+  `fs/write-intent` / `fs/observed`.
+
+DSH `0.3.0-rc.4` checks `engines.dsh` with prerelease semantics before installing; the old range
+`>=0.1.5-rc.1 <0.3.0-0` is rejected with `incompatible-version`, so this fork no longer claims
+support for DSH 0.2.x or earlier. Use the
+[upstream repository](https://github.com/jiekesu967/dsh-markitdown) for older runtimes.
 
 Node `^22.19.0 || >=24.0.0`.
 
@@ -87,28 +97,24 @@ Every install below goes through `dsh plugin`, which runs pnpm, so make sure `pn
 ### From GitHub
 
 ```sh
-dsh plugin --profile web add github:jiekesu967/dsh-markitdown
+dsh plugin --profile web add github:cacads/dsh-markitdown
 ```
 
 The compiled `lib/` is committed, so this path needs no build step.
 
-### From a release tarball
+### From a packed tarball
 
-Download `dsh-markitdown-<version>.tgz` from
-[Releases](https://github.com/jiekesu967/dsh-markitdown/releases), then:
+Run `npm pack` in the repository root to produce `dsh-markitdown-<version>.tgz`, then:
 
 ```sh
 dsh plugin --profile web add ./dsh-markitdown-<version>.tgz
 ```
 
-### From npm
+### About npm
 
-```sh
-dsh plugin --profile web add dsh-markitdown
-```
-
-The package is published from this repository:
-<https://www.npmjs.com/package/dsh-markitdown>.
+The `dsh-markitdown` package on npm is the upstream 0.2.2 release and is not compatible with DSH
+0.3. This fork is not published to npm; install it from GitHub or from a tarball packed from this
+repository.
 
 Then restart `dsh web`. The `markitdown` tool appears in the next session.
 
@@ -156,10 +162,14 @@ the environment of the whole harness.
 
 ## Behaviour worth knowing
 
-- **Relative paths resolve against the session workspace**, exactly like the built-in file
-  tools, not the harness process working directory.
+- **Relative paths resolve against the session's current working directory**, exactly like the
+  built-in file tools (through `workingDirectory.ensure()`, following worktree and directory
+  changes) — not the harness process working directory or the original project in the session
+  header.
 - **`output` writes through the filesystem seam**, so the per-session sandbox policy and the
-  read-before-write observation rule both apply. Writing to an existing file re-reads it first.
+  read-before-write observation rule both apply. The write takes its intent from the
+  `fs/write-intent` waterfall and reports `fs/observed`; an existing destination is read first to
+  record its version, so overwrites also work when `fs-observation-policy` is enabled.
 - **A missing input fails before any subprocess starts**, with one clear sentence instead of an
   engine traceback.
 - **Truncation is announced.** If the Markdown exceeds `maxChars` and no `output` path was

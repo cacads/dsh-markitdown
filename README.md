@@ -1,10 +1,12 @@
 # dsh-markitdown
 
-[![npm](https://img.shields.io/npm/v/dsh-markitdown)](https://www.npmjs.com/package/dsh-markitdown)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![stars](https://img.shields.io/github/stars/jiekesu967/dsh-markitdown)](https://github.com/jiekesu967/dsh-markitdown)
+[![stars](https://img.shields.io/github/stars/cacads/dsh-markitdown)](https://github.com/cacads/dsh-markitdown)
 
 [English](README.en.md) | 中文
+
+> 本仓库是 [jiekesu967/dsh-markitdown](https://github.com/jiekesu967/dsh-markitdown) 的复刻版，
+> 针对 DeepSeek Harness `0.3.0-rc.4` 完成适配。DSH 0.2.x 及更早版本请使用上游仓库。
 
 把 [Microsoft MarkItDown](https://github.com/microsoft/markitdown) 包装成 DeepSeek Harness 的模型工具。
 一个工具 `markitdown`，把文档变成模型真正读得懂的 Markdown。
@@ -58,20 +60,26 @@ markitdown({ input: "https://example.com/spec.html" })
 
 ### 版本要求
 
-需要 DeepSeek Harness `0.1.5-rc.1` 或更新，**0.1.x 与 0.2.x 两条发布线都支持**：
+本复刻版要求 DeepSeek Harness `0.3.0-rc.4` 或更新的 `0.3.x`：
 
 ```jsonc
-"engines": { "dsh": ">=0.1.5-rc.1 <0.3.0-0" }
+"engines": { "dsh": ">=0.3.0-rc.4 <0.4.0-0" }
 ```
 
-已在 `0.1.5-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5` 与 `0.2.2-alpha.2` 上验证：每条线上构建、类型检查与
-测试套件均通过；并且在 `0.2.1-rc.5` 上从真实 profile 完成了一次挂载，`markitdown` 工具成功注册并
-转换了文件。0.2 线把 harness 自身的 schemastery 依赖提到 `~3.18.4`（0.2.1 为 `~3.18.5`）、cordis
-提到 `~4.0.4`（0.2.1 为 `~4.0.5`），但都没有触及本插件——本插件只绑定 `tools.register` 与
-schemastery DSL，上述版本上的编译产物完全一致。
+适配依据是本机实际运行的 DeepSeek Harness Desktop `0.3.0-rc.4`：随附的 `@deepseek-ai/dsh`、
+`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-fs` 等包均为 `0.3.0-rc.4`，Cordis `4.2.1`，
+Schemastery `3.20.1`，内置 Node `24.22.3`。在该运行时上的验证结果：
 
-该范围有意允许预发布版本：DSH 会按预发布语义比较 `engines.dsh`，因此无需为每个 0.2.x 预发布版
-单独收紧范围。
+- `npm run build`、`npm run typecheck` 与测试套件全部通过（53 项测试：51 通过，2 项依赖 POSIX
+  shebang 夹具的测试在 Windows 上跳过）。
+- 从真实的 `0.3.0-rc.4` profile 挂载后，`markitdown` 工具成功注册并出现在工具注册表中；内置引擎经
+  `fs` seam 写出了 Markdown，重复覆盖同一输出文件、纯内联返回与 `output.render` 均正常。
+- 相对路径经 `workingDirectory.ensure()` 按会话当前工作目录解析；`output` 写入通过
+  `fs/write-intent` / `fs/observed` 与 0.3 的文件观察策略协作。
+
+DSH `0.3.0-rc.4` 在安装前会按预发布语义检查 `engines.dsh`；旧范围 `>=0.1.5-rc.1 <0.3.0-0` 会被以
+`incompatible-version` 拒绝安装，因此本复刻版不再声明支持 0.2.x 及更早版本。需要旧版 DSH 时请使用
+[上游仓库](https://github.com/jiekesu967/dsh-markitdown)。
 
 Node 要求 `^22.19.0 || >=24.0.0`。
 
@@ -81,27 +89,23 @@ Node 要求 `^22.19.0 || >=24.0.0`。
 ### 从 GitHub 安装
 
 ```sh
-dsh plugin --profile web add github:jiekesu967/dsh-markitdown
+dsh plugin --profile web add github:cacads/dsh-markitdown
 ```
 
 编译产物 `lib/` 已提交进仓库，这条路不需要任何构建步骤。
 
-### 从 Release 压缩包安装
+### 从打包压缩包安装
 
-从 [Releases](https://github.com/jiekesu967/dsh-markitdown/releases) 下载
-`dsh-markitdown-<version>.tgz`，然后：
+在仓库根目录运行 `npm pack`，得到 `dsh-markitdown-<version>.tgz`，然后：
 
 ```sh
 dsh plugin --profile web add ./dsh-markitdown-<version>.tgz
 ```
 
-### 从 npm 安装
+### 关于 npm
 
-```sh
-dsh plugin --profile web add dsh-markitdown
-```
-
-npm 包由本仓库发布：<https://www.npmjs.com/package/dsh-markitdown>。
+npm 上的 `dsh-markitdown` 是上游的旧发布（0.2.2，不兼容 DSH 0.3）；本复刻版尚未发布到 npm，请从
+GitHub 或本仓库打包的压缩包安装。
 
 重启 `dsh web`，`markitdown` 工具会在下一个会话中出现。
 
@@ -147,9 +151,11 @@ harness 进程的环境。
 
 ## 值得知道的行为
 
-- **相对路径按会话工作区解析**，与内置文件工具完全一致，而不是 harness 进程的工作目录。
-- **`output` 走文件系统 seam**，因此会话级沙箱策略与"先观察后写入"规则都会生效；
-  覆盖已存在的文件会先读取它。
+- **相对路径按会话当前工作目录解析**，与内置文件工具一致（经 `workingDirectory.ensure()`，会跟随
+  worktree 或目录切换），而不是 harness 进程的工作目录或会话头里记录的原项目。
+- **`output` 走文件系统 seam**，因此会话级沙箱策略与"先观察后写入"规则都会生效。写入通过
+  `fs/write-intent` 决策并上报 `fs/observed`；覆盖已存在的文件会先读取并记录其版本，启用
+  `fs-observation-policy` 的 profile 中同样可以覆盖。
 - **输入不存在时在启动任何子进程之前就失败**，给出一句清晰的说明，而不是引擎的 traceback。
 - **截断会被告知**：Markdown 超过 `maxChars` 且未给 `output` 路径时，结果里会说明被截断以及如何取全文。
 - **子进程一律 `shell: false`**：含 shell 元字符的文件名或 URL 只会是一个 argv 元素，永远不可能变成命令。
